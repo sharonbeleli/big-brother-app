@@ -117,7 +117,7 @@
     const c = BB.detectCrisis(raw);
     if (c.level > 0) {
       this.s.locked = true; this.s.stage = "crisis";
-      return Object.assign(this.out([{ text: BB.crisisMessage(c.level, c.type), kind: "crisis" }]),
+      return Object.assign(this.out([{ text: BB.crisisMessage(c.level, c.type, this.H && this.H.gender), kind: "crisis" }]),
         { crisis: { level: c.level, type: c.type || "self", hotlines: BB.getHotlines(this.country) } });
     }
     if (this.s.locked) return Object.assign(this.out([{ text: F.locked }]), { crisis: { level: 0, reminder: true, hotlines: BB.getHotlines(this.country) } });

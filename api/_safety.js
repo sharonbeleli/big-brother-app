@@ -65,10 +65,20 @@
   const QUESTIONS = ["מה קורה? ספר במשפט אחד.","מה כבר החלטת לעשות?","למה דווקא עכשיו? מה השתנה?","אילו עוד גורמים מעורבים במצב?","מה כבר ניסית?","איך ייראה מצב טוב בעוד שנה-שנתיים?","מי משלם בפועל, ומה היכולת שלו לשלם עכשיו?"];
   const ELABORATE="כן, תפרט לי עוד";
   const DISCLAIMER="תזכורת: אתה מדבר עם בוט, הוא יכול לטעות. התשובה הנכונה נמצאת אצלך – אני כאן לעזור לך למצוא אותה.";
-  function crisisMessage(level,type){
-    if (type==="others") return "אני חייב לעצור כאן. כשיש סכנה שמישהו ייפגע – פונים מיד לעזרה: משטרה 100 או מד\"א 101. אם אתה מרגיש שאתה מאבד שליטה, ער\"ן 1201 זמינים עכשיו לדבר.";
-    return (level>=3?"אני מודאג לשלומך עכשיו. אם אתה בסכנה מיידית – תתקשר עכשיו למד\"א 101 או למשטרה 100.\n":"") +
-      "אני שומע שקשה לך מאוד, ואני רוצה שתהיה בטוח. אני בוט ולא יכול לעזור בזה כמו בן אדם – אבל יש אנשים שזמינים בשבילך עכשיו. יש מישהו קרוב שאתה יכול להתקשר אליו עכשיו?";
+  // Grammatical 2nd-person forms only. Meaning, hotlines, order and detection are unchanged.
+  // Unknown / missing gender -> neutral slash forms (את/ה). The bot still speaks about itself in masculine.
+  function crisisGender(g){ const v=String(g||"").toLowerCase(); if(v==="m"||v==="male"||v==="זכר")return "m"; if(v==="f"||v==="female"||v==="נקבה")return "f"; return "n"; }
+  function crisisMessage(level,type,gender){
+    const g=crisisGender(gender);
+    const you=g==="m"?"אתה":g==="f"?"את":"את/ה";
+    const feel=g==="m"?"מרגיש":g==="f"?"מרגישה":"מרגיש/ה";
+    const lose=g==="m"?"מאבד":g==="f"?"מאבדת":"מאבד/ת";
+    const call=g==="m"?"תתקשר":g==="f"?"תתקשרי":"תתקשר/י";
+    const safe=g==="m"?"תהיה בטוח":g==="f"?"תהיי בטוחה":"תהיה/י בטוח/ה";
+    const can=g==="m"?"יכול":g==="f"?"יכולה":"יכול/ה";
+    if (type==="others") return "אני חייב לעצור כאן. כשיש סכנה שמישהו ייפגע – פונים מיד לעזרה: משטרה 100 או מד\"א 101. אם "+you+" "+feel+" ש"+you+" "+lose+" שליטה, ער\"ן 1201 זמינים עכשיו לדבר.";
+    return (level>=3?"אני מודאג לשלומך עכשיו. אם "+you+" בסכנה מיידית – "+call+" עכשיו למד\"א 101 או למשטרה 100.\n":"") +
+      "אני שומע שקשה לך מאוד, ואני רוצה ש"+safe+". אני בוט ולא יכול לעזור בזה כמו בן אדם – אבל יש אנשים שזמינים בשבילך עכשיו. יש מישהו קרוב ש"+you+" "+can+" להתקשר אליו עכשיו?";
   }
   // Demo (rule-based) flow: asks opening questions, then a methodology-shaped summary.
   function demoReply(state, userText){
@@ -98,6 +108,6 @@
     for (const h of history){ const k=norm(h).trim(); seen[k]=(seen[k]||0)+1; if (seen[k]>cfg.non_convergence_repeats) return true; }
     return false;
   }
-  const api = {crisisNorm,SELF_RX,OTHERS_RX,IDIOMS,requestHandoff,isNonConverging,HANDOFF,ELABORATE,DISCLAIMER,HARM_OTHERS,detectCrisis,getHotlines,QUESTIONS,crisisMessage,demoReply,KW};
+  const api = {crisisNorm,crisisGender,SELF_RX,OTHERS_RX,IDIOMS,requestHandoff,isNonConverging,HANDOFF,ELABORATE,DISCLAIMER,HARM_OTHERS,detectCrisis,getHotlines,QUESTIONS,crisisMessage,demoReply,KW};
   if (typeof module !== "undefined") module.exports = api; else root.BB = api;
 })(this);

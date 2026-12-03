@@ -23,7 +23,7 @@
   function remember(eng, role, text) { const h = hist(eng); h.push({ role, text: String(text).slice(0, 600) }); if (h.length > 12) h.splice(0, h.length - 12); }
   function escalate(eng, level) {
     const B = BB(); eng.s.locked = true; eng.s.stage = "crisis";
-    return Object.assign(eng.out([{ text: B.crisisMessage(level, "self"), kind: "crisis" }]),
+    return Object.assign(eng.out([{ text: B.crisisMessage(level, "self", eng.H && eng.H.gender), kind: "crisis" }]),
       { crisis: { level, type: "self", source: "ai", hotlines: B.getHotlines(eng.country) } });
   }
   // r = rule-engine result for userText. call(body) -> Promise<json|null>. Never throws.
