@@ -8,7 +8,7 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%}
 body{font-family:"Rubik","Assistant",system-ui,-apple-system,"Segoe UI",Arial,sans-serif;background:var(--bg);color:var(--text);display:flex;flex-direction:column;height:100dvh}
-header{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff;padding:calc(10px + env(safe-area-inset-top)) 14px 10px;display:flex;align-items:center;gap:10px;box-shadow:0 2px 12px rgba(79,70,229,.35);z-index:2}
+header{background:linear-gradient(135deg,var(--accent),var(--accent2));transition:background-color 2.5s ease;color:#fff;padding:calc(10px + env(safe-area-inset-top)) 14px 10px;display:flex;align-items:center;gap:10px;box-shadow:0 2px 12px rgba(79,70,229,.35);z-index:2}
 .logo{width:40px;height:40px;border-radius:12px;background:rgba(255,255,255,.18);display:grid;place-items:center;font-weight:800;font-size:16px;letter-spacing:.5px}
 .title{flex:1;line-height:1.15}.title b{font-size:18px;display:block}.title small{opacity:.85;font-size:12px}
 .online{display:inline-block;width:8px;height:8px;border-radius:50%;background:#34d399;margin-left:4px}
@@ -42,6 +42,21 @@ form{display:flex;gap:8px;padding:8px 10px calc(8px + env(safe-area-inset-bottom
 #t{flex:1;padding:12px 16px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--text);font-size:16px;outline:none}
 #t:focus{border-color:var(--accent)}
 #send{width:46px;height:46px;border-radius:50%;border:0;background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff;font-size:19px;display:grid;place-items:center}
+/* Mood theme (data-vibe on body): gradual, never red. rushed=warm orange, calm=blue/green, shock & crisis=calm teal. White text on all solid colors >= 4.5:1. */
+body{transition:background-color 2.5s ease}.me,.chip,#send{transition:background-color 2.5s ease,color 2.5s ease}
+body[data-vibe] header{background-color:var(--hdr);background-image:linear-gradient(135deg,rgba(255,255,255,.08),rgba(0,0,0,.12))}
+body[data-vibe] #send{background:var(--hdr)}
+body[data-vibe] .steps span.on{color:var(--hdr)}body[data-vibe] .bar i{background:var(--hdr)}
+body[data-vibe=rushed]{--bg:#fff4e8;--hdr:#c2410c;--me:#c2410c;--chip:#ffedd5;--chipText:#9a3412}
+body[data-vibe=calm]{--bg:#eef5fb;--hdr:#1d4ed8;--me:#1e5bb8;--chip:#dbeafe;--chipText:#1e3a8a}
+body[data-vibe=shock]{--bg:#ecf4f3;--hdr:#115e59;--me:#115e59;--chip:#d5f0ec;--chipText:#134e4a}
+body[data-vibe=crisis]{--bg:#e8f3f1;--hdr:#0f766e;--me:#0f766e;--chip:#d5f0ec;--chipText:#134e4a}
+@media (prefers-color-scheme:dark){body[data-vibe=rushed]{--bg:#1c130b;--chip:#3a2312;--chipText:#fed7aa}body[data-vibe=calm]{--bg:#0b1428;--chip:#16264d;--chipText:#bfdbfe}
+ body[data-vibe=shock]{--bg:#0a1a19;--chip:#12302d;--chipText:#99f6e4}body[data-vibe=crisis]{--bg:#081a18;--chip:#12302d;--chipText:#99f6e4}}
+/* crisis card: calm teal, hotline buttons stay large and high-contrast */
+body[data-vibe=crisis] .crisis{background:#f0fdfa;color:#134e4a;border-color:#0f766e}body[data-vibe=crisis] .crisis .hl{background:#0f766e}body[data-vibe=crisis] .crisis .hl.web{background:#115e59}
+@media (prefers-color-scheme:dark){body[data-vibe=crisis] .crisis{background:#0b2522;color:#ccfbf1}}
+@media (prefers-reduced-motion:reduce){body,header,.me,.chip,#send{transition:none}.m{animation:none}.typing i{animation:none}}
 .safety{font-size:11.5px;color:var(--muted);text-align:center;padding:0 12px 4px}
 </style></head><body>
 <header><div class="logo">BB</div><div class="title"><b>ביג ברדר</b><small><span class="online"></span>אח גדול, בגובה העיניים</small></div>
@@ -54,7 +69,7 @@ form{display:flex;gap:8px;padding:8px 10px calc(8px + env(safe-area-inset-bottom
 <div id="chips"></div>
 <div class="safety">במצוקה? ער"ן 1201 · מד"א 101 · משטרה 100</div>
 <form id="f"><input id="t" autocomplete="off" placeholder="כתוב הודעה..." aria-label="הודעה"><button id="send" aria-label="שלח">➤</button></form>
-<script src="safety.js"></script><script src="memory.js"></script><script src="qa.js"></script><script src="engine.js"></script><script src="ai.js"></script>
+<script src="safety.js"></script><script src="memory.js"></script><script src="qa.js"></script><script src="human.js"></script><script src="sanitize.js"></script><script src="engine.js"></script><script src="ai.js"></script>
 <script>
 (async function(){
 const $=id=>document.getElementById(id),log=$('log'),chipsEl=$('chips'),t=$('t');
@@ -70,16 +85,26 @@ function setProgress(r){$('bar').style.width=r.progress+'%';[...$('steps').child
 function bubble(m,cls){const d=document.createElement('div');d.className='m '+cls+(m.kind?' '+m.kind:'');d.textContent=m.text;log.appendChild(d);log.scrollTop=log.scrollHeight;return d;}
 function hotlines(d,list){list.forEach(h=>{const a=document.createElement('a');a.className='hl'+(h.url?' web':'');a.href=h.phone?'tel:'+h.phone:h.url;if(h.url)a.target='_blank';a.innerHTML='<span></span><span>'+(h.phone?'📞 '+h.phone:'🌐')+'</span>';a.firstChild.textContent=h.name;d.appendChild(a);});}
 let busy=Promise.resolve();
-function render(r){busy=busy.then(async()=>{chipsEl.innerHTML='';
-  for(const m of r.messages){if(DELAY){const ty=document.createElement('div');ty.className='typing';ty.innerHTML='<i></i><i></i><i></i>';log.appendChild(ty);log.scrollTop=log.scrollHeight;
-    await new Promise(x=>setTimeout(x,Math.min(1400,350+m.text.length*12)));ty.remove();}
+// Mood theme: only after the user actually wrote something (onboarding keeps the brand colors); crisis always teal.
+function setVibe(r){const v=r.vibe==='crisis'||(r.crisis&&r.crisis.crisis)?'crisis':(eng.H&&eng.H.lastRaw?r.vibe:null);if(v)document.body.dataset.vibe=v;else delete document.body.dataset.vibe;}
+const PACE={rushed:.6,calm:1,shock:1.3,crisis:.4},KEEP={crisis:1,options:1,summary:1,note:1,handoff:1,insight:1};
+function render(r){busy=busy.then(async()=>{chipsEl.innerHTML='';setVibe(r);const pace=PACE[r.vibe]||1;
+  for(const m0 of r.messages){
+    // long replies -> short bubbles (never for crisis / lists / summaries)
+    const parts=(KEEP[m0.kind]||!window.BBHuman)?[m0]:BBHuman.splitBubbles(m0.text).map(x=>Object.assign({},m0,{text:x}));
+    for(const m of parts){
+    if(DELAY){const ty=document.createElement('div');ty.className='typing';ty.innerHTML='<i></i><i></i><i></i>';log.appendChild(ty);log.scrollTop=log.scrollHeight;
+    await new Promise(x=>setTimeout(x,Math.min(1400,350+m.text.length*12)*pace));ty.remove();}
     const d=bubble(m,m.kind==='note'?'':'bot');if(m.kind==='note')d.className='m note';
-    if(r.crisis&&r.crisis.hotlines&&(m.kind==='crisis'||r.crisis.reminder)){if(r.crisis.reminder)d.classList.add('crisis');hotlines(d,r.crisis.hotlines);d.dataset.level=r.crisis.level;}}
+    if(r.crisis&&r.crisis.hotlines&&(m.kind==='crisis'||r.crisis.reminder)){if(r.crisis.reminder)d.classList.add('crisis');hotlines(d,r.crisis.hotlines);d.dataset.level=r.crisis.level;}}}
   (r.chips||[]).forEach(c=>{const b=document.createElement('button');b.type='button';b.className='chip';b.textContent=c.label;b.onclick=()=>send(c.value,c.label);chipsEl.appendChild(b);});
   setProgress(r);});return busy;}
 function send(v,label){if(!v)return;bubble({text:label||v},'me');const r=eng.handle(v); // rules + client crisis layer FIRST, always
  const A=window.BBAuth,ai=!r.crisis&&A&&A.aiCall&&window.BBAI;
- const done=x=>{if(x.handoff&&x.handoff.ok&&A)A.onHandoff(eng,{auto:v!=='action:human'});return render(x);};
+ const done=x=>{if(x.handoff&&x.handoff.ok&&A)A.onHandoff(eng,{auto:v!=='action:human'});
+   // KB-improvement signal: never for crisis turns or a locked (post-crisis) session. Text only with opt-in (enforced in auth.js + server + DB).
+   if(A&&A.onMiss&&!x.crisis&&!r.crisis&&!eng.s.locked){if(x.qaMiss&&!/^action:/.test(v))A.onMiss(eng,v,x,'kb_miss');else if(v==='action:opt:none')A.onMiss(eng,null,x,'options_none');}
+   return render(x);};
  if(!ai){window.bbLast=done(r);return window.bbLast;}
  const ty=document.createElement('div');ty.className='typing';ty.innerHTML='<i></i><i></i><i></i>';log.appendChild(ty);log.scrollTop=log.scrollHeight;
  const e=eng;window.bbLast=BBAI.enhance(e,v,r,A.aiCall).catch(()=>r).then(x=>{ty.remove();return done(e===eng?x:r);});return window.bbLast;}

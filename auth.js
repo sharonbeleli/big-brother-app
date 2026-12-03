@@ -5,10 +5,10 @@ function boot(){
 const Q=[
  {k:'name',q:'איך לקרוא לך? (שם או כינוי)',type:'text'},
  {k:'ageRange',q:'בן/בת כמה את/ה?',opts:['מתחת ל-18','18–21','22–26','27–35','35+']},
- {k:'gender',q:'מגדר (לא חובה)',opts:['גבר','אישה','אחר','מעדיף/ה לא לומר']},
+ {k:'gender',q:'איך לפנות אליך? (לא חובה)',opts:['בלשון זכר','בלשון נקבה','לא משנה / ניטרלי']},
  {k:'occupation',q:'מה את/ה עושה בימים אלה?',opts:['תלמיד/ה','חייל/ת','סטודנט/ית','עובד/ת','מחפש/ת עבודה','אחר']},
  {k:'living',q:'איפה את/ה גר/ה?',opts:['עם ההורים','עם שותפים','לבד','עם בן/בת זוג','בבסיס / מעונות','אחר']},
- {k:'tone',q:'איזה סגנון מתאים לך?',opts:['ישיר ותכל׳ס','תומך ורגוע','מצחיק וקליל','מעורב']},
+ {k:'tone',q:'איך נוח לך שמדברים איתך?',opts:['ישר ולעניין','רגוע ועם זמן','מעורב']},
  {k:'length',q:'אורך תשובות מועדף?',opts:['קצר ולעניין','בינוני','מפורט']},
  {k:'interests',q:'אילו תחומים הכי מעניינים אותך? (אפשר כמה)',multi:true,opts:['קריירה','לימודים','כסף','זוגיות','משפחה','חברים','צבא','עסק','בריאות ורגש']},
  {k:'source',q:'איך הגעת אלינו?',opts:['חבר/ה','אינסטגרם','טיקטוק','גוגל','אחר']},
@@ -57,7 +57,9 @@ function onboarding(){const ans={};let i=0;
 // Feed general details into the existing local memory/personalisation.
 function feed(a,restart){try{const m=BBMemory.createMemory(window.localStorage);const p={};
  if(a.name)p.name=a.name;if(a.ageRange)p.ageRange=a.ageRange;if(a.occupation)p.occupation=a.occupation;
- if(a.tone==='ישיר ותכל׳ס')p.preferredStyle='direction';if(a.tone==='תומך ורגוע')p.preferredStyle='validation';
+ const H=window.BBHuman,cs=H?H.styleOf(a.tone):null;
+ if(cs==='direct')p.preferredStyle='direction';if(cs==='calm')p.preferredStyle='validation';if(cs)p.convStyle=cs;
+ if(H&&a.gender)p.gender=H.genderOf(a.gender);
  const cur=m.load()||{};if(Object.keys(p).some(k=>cur[k]!==p[k])||restart){m.save(p);if(window.bbRestart)window.bbRestart();}}catch(e){}}
 // Server is the source of truth for trial + handoff cap (SQL RPC access_status, computed from DB). Client never computes access itself.
 let acc=null;
@@ -104,18 +106,39 @@ async function after(){
  // Fail-open on server error so the chat (and its client-side crisis layer) is never blocked by an outage; paywall only on an explicit server verdict.
  if(a&&a.active===false)return paywall();
  const d=a?a.days_left:null;
- gate.style.display='none';
+ gate.style.display='none';loadConsent();
  // AI layer (server-side OpenAI via /api/ai). Only when the server explicitly says active; any failure -> null -> rule engine.
  if(a&&a.active)window.BBAuth.aiCall=async body=>{try{const s=(await sb.auth.getSession()).data.session;if(!s)return null;const c=new AbortController(),tm=setTimeout(()=>c.abort(),15000);
   const r=await fetch('/api/ai',{method:'POST',signal:c.signal,headers:{Authorization:'Bearer '+s.access_token,'Content-Type':'application/json'},body:JSON.stringify(body)});clearTimeout(tm);
   if(r.status===402||r.status===401){window.BBAuth.aiCall=null;return null;}return r.ok?await r.json():null;}catch(e){return null;}};const t=document.querySelector('.title small');let bd=document.getElementById('trialBadge');
  if(!bd){bd=document.createElement('span');bd.id='trialBadge';t.appendChild(bd);}bd.textContent=prof.is_admin?'מנהל':(d==null?'':'נשארו '+d+' ימי ניסיון');
  const menu=document.getElementById('menu');if(!document.getElementById('logoutBtn')){const lo=document.createElement('button');lo.id='logoutBtn';lo.textContent='🚪 התנתקות';lo.onclick=logout;menu.appendChild(lo);const pb=document.createElement('button');pb.textContent='💳 מנוי ושיחות';pb.onclick=()=>plans('מנוי ושיחות');menu.appendChild(pb);
+  const ib=document.createElement('button');ib.id='improveBtn';ib.textContent='🛠️ עזרה בשיפור התשובות';ib.onclick=()=>{menu.classList.remove('open');improveDlg();};menu.appendChild(ib);
   if(prof.is_admin){const ad=document.createElement('button');ad.textContent='🛠️ ניהול';ad.onclick=()=>location.href='/admin';menu.appendChild(ad);}}
 }
 // Handoff: the SERVER builds the summary from allowlisted onboarding fields and enforces the cap (RPC request_handoff).
 // The client only sends enum metadata (topic key, sub key, stage, auto flag, turn count) - never conversation text.
-window.BBAuth={onHandoff:async function(eng,res){try{if(!sb||!user)return;
+// KB-improvement data. Default OFF. Counts (topic/state/reason, no text) always; sanitized text ONLY if the user opted in.
+// Triple-gated: client consent flag + server re-sanitizes & re-checks crisis + DB re-checks consent. Crisis turns never sent.
+let consent=null;
+async function loadConsent(){try{const r=await sb.rpc('get_improve_consent');consent=r.error?null:!!r.data;}catch(e){consent=null;}return consent;}
+async function improveDlg(){await loadConsent();
+ el(`<h1>עזרה בשיפור התשובות</h1><p>אפשר לעזור לנו לשפר את מאגר התשובות. <b>כברירת מחדל זה כבוי.</b></p>
+ <div class="pl"><p>🔢 <b>תמיד (בלי טקסט):</b> רק ספירה אנונימית של "לא מצאנו תשובה מתאימה" לפי נושא כללי.</p>
+ <p>📝 <b>רק אם תאשר/י:</b> נשמור גם את המשפט ששאלת כשלא מצאנו תשובה – אחרי שהסרנו ממנו שמות, טלפונים, מיילים, מספרי ת״ז וכתובות. רק צוות ביג ברדר רואה אותו, כדי לכתוב תשובות טובות יותר.</p>
+ <p>🛟 הודעות שקשורות למצוקה או לסכנה לא נשמרות אף פעם.</p><p>↩️ אפשר לבטל בכל רגע – ואז כל מה ששמרנו ממך נמחק.</p></div>
+ <p>מצב נוכחי: <b>${consent===true?'מופעל ✅':consent===false?'כבוי':'לא זמין כרגע'}</b></p>
+ ${consent===null?'':consent?'<button class="s" id="off">לבטל ולמחוק את מה שנשמר</button>':'<button class="p" id="on">אני מאשר/ת שמירת טקסט מנוקה</button>'}
+ <button class="s" id="back">חזרה לשיחה</button>`);
+ const set=async v=>{const r=await sb.rpc('set_improve_consent',{p_on:v});if(!r.error)consent=v;improveDlg();};
+ const on=$('#on'),off=$('#off');if(on)on.onclick=()=>set(true);if(off)off.onclick=()=>set(false);$('#back').onclick=()=>{gate.style.display='none';};}
+async function onMiss(eng,text,x,reason){try{if(!sb||!user||!eng||eng.s.locked||eng.s.stage==='crisis'||(x&&x.crisis))return;
+ const body={topic:eng.s.topic||'',state:(x&&x.vibe)||'calm',hstage:(x&&x.hstage)||undefined,reason:reason||'kb_miss'};
+ if(consent===true&&text&&window.BBSanitize&&window.BB&&!(BB.detectCrisis(text).level>0)){const nm=((eng.mem&&eng.mem.load&&eng.mem.load())||{}).name;
+  const c=BBSanitize.sanitize(text,{names:nm?[nm]:[],max:600}).text;if(c.length>=2)body.text=c;}
+ const s=(await sb.auth.getSession()).data.session;if(!s)return;
+ fetch('/api/sample',{method:'POST',keepalive:true,headers:{Authorization:'Bearer '+s.access_token,'Content-Type':'application/json'},body:JSON.stringify(body)}).catch(()=>{});}catch(e){}}
+window.BBAuth={onMiss:onMiss,onHandoff:async function(eng,res){try{if(!sb||!user)return;
  const r=await sb.rpc('request_handoff',{theme:eng.s.topic||null,subtheme:eng.s.sub||null,stage:eng.s.stage||null,auto:!!(res&&res.auto),turns:eng.turns.length});
  if(r.error||!r.data)return;if(r.data.status)cacheHandoffs(r.data.status.handoffs);
  if(r.data.status)acc=r.data.status;if(r.data.ok&&r.data.paid_with_credit&&window.bbBubble)window.bbBubble({text:'השתמשנו בקרדיט אחד לשיחה עם אח גדול. נשארו '+((r.data.status||{}).credits||0)+'.',kind:'note'},'bot');

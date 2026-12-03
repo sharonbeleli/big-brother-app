@@ -3,6 +3,7 @@
   const isNode = typeof module !== "undefined";
   const BB = isNode ? require("./safety.js") : root.BB;
   const QA = isNode ? require("./qa.js") : root.BBQA;
+  const H = isNode ? require("./human.js") : root.BBHuman;
   const RESCUE = ["בוא ננסה מזווית אחרת: מה הכי חשוב לך שיקרה פה?", "רגע, מה החלק הכי קשה בזה בשבילך?", "תן לי דוגמה אחת מהזמן האחרון?", "אם היית בוחר דבר אחד לטפל בו קודם – מה הוא?"];
   const STAGES = ["welcome","acquaint","topic","questions","reflection","luck","closing","done"];
   const ANGER = ["מתפטר עכשיו","אתפטר עכשיו","אעזוב בטריקת","לטרוק את הדלת","אגיד לו מה אני חושב","אצעק עליו","אצעק עליה","אשלח לו הודעה","בא לי לשבור","אני רותח","עצבים","דפוק","מטומטם","מטומטמת","אידיוט","יא חרא","קוקסינל","שונא אותו","שונאת אותו","fuck","שיזדיין","שתזדיין","לך תזדיין"];
@@ -26,6 +27,10 @@
     this.s = { stage: "welcome", sub: null, topic: null, qi: 0, elab: 0, answers: {}, hist: [], dk: 0, locked: false, pendingAnger: false };
     this.used = {}; this.sent = new Set(); this.qaUsed = {}; this.tplLog = []; this.moves = []; this.lastMove = null; this.turns = [];
     this.hidden = { motivation: 0, ability: 0, style: null, personType: null }; // internal only
+    // Humanity layer – session-only (quotes are NEVER saved to memory/storage/server).
+    const pf = this.profile();
+    this.H = { gender: H ? H.normGender(pf.gender) : "n", style: pf.convStyle || null, quotes: [], firstQuote: null, lastQuote: null, lastRaw: "",
+      tracker: H ? new H.StateTracker({ style: pf.convStyle || null }) : null, stages: H ? new H.StageTracker() : null, offered: {}, optionsShown: {}, grounded: false, closed: false };
   }
   const P = Engine.prototype;
   // Session-aware picker: never reuse a template until all variants of that slot are exhausted; never repeat the last one.
@@ -53,7 +58,20 @@
     const pool = this.freshOf(((this.C.qa && this.C.qa.rescue) || []).concat(RESCUE));
     return pool.length ? pool[this.rint(pool.length)] : null;
   };
+  P.vibe = function () { return this.s.stage === "crisis" || this.s.locked ? "crisis" : (this.H.tracker ? this.H.tracker.state : "calm"); };
+  P.hstage = function () { return this.s.stage === "crisis" ? "crisis" : (this.H.stages ? this.H.stages.stage : "opening"); };
+  // Tone wrapper: state changes only length/structure, never the crisis text.
+  P.shape = function (messages) {
+    if (!H) return messages; const st = this.vibe(), g = this.H.gender, KEEP = ["crisis", "note", "handoff", "summary", "options", "qa"];
+    let out = messages.map(m => m.kind === "crisis" ? m : Object.assign({}, m, { text: H.genderize(m.text, g) }));
+    if (st === "rushed") {
+      out = out.filter(m => m.kind !== "analogy" || messages.length === 1);
+      out = out.map(m => (KEEP.includes(m.kind) || /\?/.test(m.text) || m.text.split(/\s+/).length <= 22) ? m : Object.assign({}, m, { text: H.firstSentence(m.text) }));
+    }
+    return out;
+  };
   P.out = function (messages, chips) {
+    if (this.s.stage !== "crisis") messages = this.shape(messages);
     if (this.s.stage !== "crisis") {
       const EX = ["note", "handoff", "crisis"], keep = messages.filter(m => EX.includes(m.kind) || !this.wasSent(m.text));
       if (keep.length < messages.length && !keep.some(m => !EX.includes(m.kind))) { const r = this.rescue(); keep.push(r ? { text: r } : messages[messages.length - 1]); }
@@ -62,7 +80,8 @@
     for (const m of messages) this.markSent(m.text);
     this.turns.push(messages.map(m => m.text).join("\n"));
     const i = STAGES.indexOf(this.s.stage === "crisis" ? "done" : this.s.stage === "qa" ? "questions" : this.s.stage);
-    return { messages, chips: chips || [], stage: this.s.stage, progress: Math.round((Math.max(i, 0) / (STAGES.length - 1)) * 100) };
+    if (this.H.tracker) this.H.tracker.botReplied();
+    return { messages, chips: chips || [], stage: this.s.stage, progress: Math.round((Math.max(i, 0) / (STAGES.length - 1)) * 100), vibe: this.vibe(), hstage: this.hstage() };
   };
   P.profile = function () { return (this.mem && this.mem.load()) || {}; };
   P.topicChips = function () { const T = this.C.flows.topics; return Object.keys(T).map(k => ({ label: T[k].label, value: "topic:" + k })); };
@@ -105,8 +124,15 @@
     const t = norm(raw); this.lastRaw = raw;
     if (raw === "action:forget") { if (this.mem) this.mem.forget(); this.s = { stage: "welcome", answers: {}, hist: [], dk: 0, qi: 0, elab: 0 }; return Object.assign(this.start(), { forgotten: true }); }
     if (raw === "action:human") return this.handoff();
-    if (raw === "action:new") { this.s.stage = "topic"; this.s.qaIntent = null; return this.out([{ text: this.pick(F.ask_topic) }], this.topicChips()); }
+    if (raw === "action:new") { this.s.stage = "topic"; this.s.qaIntent = null; this.H.closed = false; if (this.H.stages) this.H.stages = new H.StageTracker(); this.H.firstQuote = null; return this.out([{ text: this.pick(F.ask_topic) }], this.topicChips()); }
+    if (raw === "action:options") return this.offerOptions() || this.out([{ text: this.pick(this.C.flows.ask_topic) }], this.topicChips());
+    if (raw === "action:perspective") return this.perspective();
+    if (raw === "action:continue") { const it = this.curIntent(); const q = it && this.nextFollow(it); return this.out([{ text: q || this.rescue() || "ספר לי עוד." }]); }
+    const om = /^action:opt:(\d|none)$/.exec(raw); if (om) return this.chooseOption(om[1]);
+    if (H && this.s.stage !== "acquaint" && this.s.stage !== "welcome" && !/^(action|topic):/.test(raw) && raw !== "skip") this.hObserve(raw);
     this.observe(t);
+    // "what should I do?" inside a known situation -> Ask–Offer–Ask: 2–3 options from the KB, the user decides.
+    if (H && this.s.qaIntent && H.isDirection(raw)) { const o = this.offerOptions(); if (o) return o; }
     // 2) reverse empathy (not during acquaintance)
     if (this.s.stage !== "acquaint" && this.s.stage !== "welcome") {
       if (has(t, AT_BOT)) return this.out([{ text: this.pick(F.reverse_empathy_bot), kind: "empathy" }], this.chipsFor());
@@ -120,6 +146,14 @@
     const qa = this.tryQA(raw);
     if (qa) return qa;
     const free = !!(this.C.qa && QA) && !/^(action|topic|skip$)/.test(raw) && words(raw) >= 1 && this.s.stage !== "acquaint";
+    if (H && this.vibe() !== "shock") this.H.holds = 0;
+    // 3b) overwhelmed / in shock and no KB match: slow down and hold (validate, no analysis, one small question) instead of pushing the decision tree.
+    if (H && free && this.vibe() === "shock" && ["topic", "qa", "questions", "done"].includes(this.s.stage) && (this.H.holds || 0) < 3) {
+      this.H.holds = (this.H.holds || 0) + 1; const m = [{ text: this.pick(H.T.shock_open) }];
+      if (!this.H.grounded) { this.H.grounded = true; m.push({ text: H.T.shock_ground }); } else m.push({ text: this.pick(H.T.shock_hold) });
+      m.push({ text: this.pick(H.T.shock_q) });
+      return Object.assign(this.out(m, this.chipsFor ? this.chipsFor() : []), { qaMiss: true });
+    }
     // 4) non-convergence (questions stages only)
     if (["questions","reflection","luck","closing"].includes(this.s.stage)) {
       this.s.hist.push(t);
@@ -140,19 +174,29 @@
     const fa = it.answers.map((_, i) => i).filter(i => !u.a.includes(i) && !this.wasSent(it.answers[i]));
     if (!fa.length) return null;                                   // every curated answer already used -> let AI analyse
     const ai = fa[this.rint(fa.length)]; u.a.push(ai);
-    const msgs = [{ text: it.answers[ai], kind: "qa" }];
-    const ff = (it.followups || []).map((_, i) => i).filter(i => !u.f.includes(i) && !this.wasSent(it.followups[i]));
-    if (ff.length) { const fi = ff[this.rint(ff.length)]; u.f.push(fi); msgs.push({ text: it.followups[fi] }); }
+    if (this.H.stages && this.H.stages.intent !== it.id) { this.H.stages.intent = it.id; this.H.stages.detail = 0; this.H.stages.stage = this.H.stages.n <= 1 ? "opening" : "exploring"; }
+    const r0 = this.composeKB(it, u, ai), msgs = r0.msgs;
     if (st !== "questions" || this.s.qaIntent) this.s.topic = this.C.flows.topics[it.topic] ? it.topic : "other";
     this.s.stage = "qa"; this.s.qaIntent = it.id; this.s.elab = 0;
-    return Object.assign(this.out(msgs, [{ label: "נושא חדש", value: "action:new" }, { label: "לדבר עם בן אדם", value: "action:human" }]), { qa: { intent: it.id, score: m.score } });
+    return Object.assign(this.out(msgs, r0.chips || [{ label: "נושא חדש", value: "action:new" }, { label: "לדבר עם בן אדם", value: "action:human" }]), { qa: { intent: it.id, score: m.score } });
   };
   // In Q&A mode with no confident match: next unused follow-up of the current intent; when exhausted, enter the guided questionnaire.
   P.st_qa = function (raw) {
     const kb = this.C.qa, it = kb && (kb.intents || []).find(x => x.id === this.s.qaIntent);
     if (it) { const u = this.qaUsed[it.id] || (this.qaUsed[it.id] = { a: [], f: [] });
+      const hs = this.H.stages ? this.H.stages.stage : null;
+      // reframing reached and nothing offered yet -> ask permission before any advice
+      if (H && hs === "reframing" && !this.H.offered[it.id] && words(raw) >= 2) {
+        this.H.offered[it.id] = true; const m = [], q = this.H.lastQuote;
+        if (q && this.vibe() !== "shock") m.push({ text: H.fill(this.pick(this.vibe() === "rushed" ? H.T.reflect_short : H.T.reflect_full), { quote: q }) });
+        m.push({ text: this.pick(H.T.permission) });
+        return this.out(m, this.permissionChips());
+      }
       const ff = (it.followups || []).map((_, i) => i).filter(i => !u.f.includes(i) && !this.wasSent(it.followups[i]));
-      if (ff.length && words(raw) >= 2) { const fi = ff[this.rint(ff.length)]; u.f.push(fi); const ack = this.freshOf(["אוקיי.", "הבנתי.", "שומע אותך.", "אוקיי, זה מוסיף."]), m = []; if (ack.length) m.push({ text: ack[0] }); m.push({ text: it.followups[fi] }); return this.out(m); } }
+      if (ff.length && words(raw) >= 2) { const fi = ff[this.rint(ff.length)]; u.f.push(fi); const m = [], q = this.H.lastQuote, st = this.vibe();
+        if (H && q && st !== "shock" && this.rnd() < 0.6) m.push({ text: H.fill(this.pick(st === "rushed" ? H.T.reflect_short : H.T.reflect_full), { quote: q }) });
+        else { const ack = this.freshOf(st === "shock" ? ["אני איתך.", "שומע אותך, לאט."] : ["אוקיי.", "הבנתי.", "שומע אותך.", "אוקיי, זה מוסיף."]); if (ack.length) m.push({ text: ack[0] }); }
+        m.push({ text: it.followups[fi] }); return this.out(m); } }
     this.s.qaIntent = null;
     return this.st_topic("topic:" + (this.s.topic || "other"), "");
   };
@@ -167,6 +211,74 @@
     return Object.assign(this.out(m, r.ok ? [] : [{ label: "נמשיך כאן", value: "action:new" }]), { handoff: r });
   };
 
+  // ---------- humanity layer helpers ----------
+  P.hObserve = function (raw) {
+    this.H.lastRaw = raw; this.H.tracker.update(raw, this.now());
+    const it = this.curIntent(), kw = it ? (it.keywords || []).concat((it.examples || []).slice(0, 2).join(" ").split(/\s+/).filter(w => w.length > 3)) : [];
+    const q = H.extractQuote(raw, { keywords: kw }); this.H.lastQuote = q;
+    if (q) { this.H.quotes.push(q); if (this.H.quotes.length > 6) this.H.quotes.shift(); if (!this.H.firstQuote) this.H.firstQuote = q; }
+    this.H.stages.update({ raw, intent: null, state: this.H.tracker.state });
+  };
+  P.curIntent = function () { const kb = this.C.qa; return kb && this.s.qaIntent ? (kb.intents || []).find(x => x.id === this.s.qaIntent) : null; };
+  P.nextFollow = function (it) { const u = this.qaUsed[it.id] || (this.qaUsed[it.id] = { a: [], f: [] });
+    const ff = (it.followups || []).map((_, i) => i).filter(i => !u.f.includes(i) && !this.wasSent(it.followups[i])); if (!ff.length) return null;
+    const fi = ff[this.rint(ff.length)]; u.f.push(fi); return it.followups[fi]; };
+  P.permissionChips = function () { return [{ label: "כן, תציע כיוונים", value: "action:options" }, { label: "איך אתה רואה את זה?", value: "action:perspective" }, { label: "נמשיך לדבר", value: "action:continue" }]; };
+  // reflect -> validate -> one open question (state decides length/structure)
+  P.composeKB = function (it, u, ai) {
+    const st = this.vibe(), raw = this.H.lastRaw || "", q = this.H.lastQuote, g = this.H.gender;
+    const val = (it.validate && it.validate.length ? it.validate : [H ? H.firstSentence(it.answers[ai]) : it.answers[ai]]);
+    const v = val[(u.a.length - 1) % val.length];
+    if (!H) { const m = [{ text: it.answers[ai], kind: "qa" }]; const f = this.nextFollow(it); if (f) m.push({ text: f }); return { msgs: m }; }
+    const uq = H.extractQuestion(raw), emo = H.emotionOf(raw, g);
+    if (st === "shock") {
+      const m = [{ text: this.pick(H.T.shock_open) + " " + v, kind: "qa" }, { text: this.pick(H.T.shock_hold) }];
+      if (!this.H.grounded) { this.H.grounded = true; m.push({ text: H.T.shock_ground }); }
+      m.push({ text: this.pick(H.T.shock_q) }); return { msgs: m };
+    }
+    if (st === "rushed") {
+      const lead = q ? H.fill(this.pick(H.T.reflect_short), { quote: q }) + " " : "";
+      return { msgs: [{ text: lead + H.firstSentence(v), kind: "qa" }, { text: this.pick(H.T.rushed_q) }],
+        chips: [{ label: "להבין למה", value: "action:perspective" }, { label: "מה לעשות", value: "action:options" }, { label: "לדבר עם בן אדם", value: "action:human" }] };
+    }
+    let lead = "";
+    if (uq) lead = H.fill(this.pick(H.T.reflect_q), { question: uq }) + " ";
+    else if (q) lead = H.fill(this.pick(H.T.reflect_full), { quote: q }) + " ";
+    else if (emo) lead = H.fill(this.pick(H.T.reflect_emo), { emotion: emo }) + " ";
+    const m = [{ text: lead + v, kind: "qa" }]; const f = this.nextFollow(it); if (f) m.push({ text: f });
+    return { msgs: m };
+  };
+  P.offerOptions = function () {
+    const it = this.curIntent(); if (!H || !it || !(it.options || []).length) return null;
+    if (this.H.stages) this.H.stages.stage = "choosing";
+    const chips = it.options.map((o, i) => ({ label: (i + 1) + ". " + (o.length > 34 ? o.slice(0, 32) + "…" : o), value: "action:opt:" + i })).concat([{ label: "אף אחד מהם", value: "action:opt:none" }]);
+    if (this.H.optionsShown[it.id]) return this.out([{ text: this.pick(H.T.options_again) }], chips);
+    this.H.optionsShown[it.id] = true; this.H.offered[it.id] = true;
+    const list = it.options.map((o, i) => (i + 1) + ". " + o).join("\n");
+    return Object.assign(this.out([{ text: this.pick(H.T.options_intro) + "\n" + list, kind: "options" }, { text: this.pick(H.T.options_ask) }], chips), { options: it.options.slice() });
+  };
+  P.perspective = function () {
+    const it = this.curIntent(); if (!it) return this.offerOptions() || this.out([{ text: this.rescue() || "ספר לי קצת יותר." }]);
+    const u = this.qaUsed[it.id] || (this.qaUsed[it.id] = { a: [], f: [] }); this.H.offered[it.id] = true;
+    const fa = it.answers.map((_, i) => i).filter(i => !u.a.includes(i) && !this.wasSent(it.answers[i]));
+    if (!fa.length) return this.offerOptions() || this.out([{ text: this.rescue() || "ספר לי קצת יותר." }]);
+    const ai = fa[this.rint(fa.length)]; u.a.push(ai); if (this.H.stages) this.H.stages.stage = "reframing";
+    return this.out([{ text: it.answers[ai], kind: "insight" }, { text: this.pick(H.T.perspective_q) }], [{ label: "כן, תציע כיוונים", value: "action:options" }]);
+  };
+  P.chooseOption = function (k) {
+    const it = this.curIntent(); if (!H || !it) return this.out([{ text: this.rescue() || "ספר לי עוד." }]);
+    if (k === "none") return this.out([{ text: this.pick(H.T.none_q) }]);
+    const choice = (it.options || [])[Number(k)]; if (!choice) return this.out([{ text: this.pick(H.T.none_q) }]);
+    this.H.stages.update({ chose: true }); this.H.closed = true; this.s.stage = "done";
+    const st = this.vibe(), q = this.H.firstQuote, m = [];
+    if (st === "rushed") m.push({ text: H.fill(this.pick(H.T.close_short), { choice }), kind: "summary" });
+    else {
+      m.push({ text: H.fill(this.pick(q ? H.T.close_full : H.T.close_noquote), { quote: q, choice }) + " " + this.pick(H.T.close_affirm), kind: "summary" });
+      m.push({ text: this.pick(H.T.close_ask) });
+    }
+    m.push({ text: H.T.close_door, kind: "note" });
+    return Object.assign(this.out(m, [{ label: "נושא חדש", value: "action:new" }, { label: "לדבר עם בן אדם", value: "action:human" }]), { chose: choice });
+  };
   P.st_welcome = function () { return this.start(); };
   P.st_acquaint = function (raw) {
     const F = this.C.flows, E = (isNode ? require("./memory.js") : root.BBMemory).ENUMS;

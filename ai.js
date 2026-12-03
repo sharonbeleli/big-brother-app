@@ -3,6 +3,7 @@
 (function (root) {
   const isNode = typeof module !== "undefined";
   const BB = () => (isNode ? require("./safety.js") : root.BB);
+  const HU = () => (isNode ? require("./human.js") : root.BBHuman);
   const SKIP_STAGES = ["welcome", "acquaint", "crisis"];
   const NONCONV_LIMIT = 3;
   function withTimeout(p, ms) { return Promise.race([p, new Promise(r => setTimeout(() => r(null), ms))]); }
@@ -36,7 +37,9 @@
       const planned = r.messages.map(m => m.text).join("\n");
       // free=true: the Q&A knowledge base found no confident match -> AI analyses the message in context (history) instead of only rephrasing.
       const free = !!r.qaMiss && !r.qa;
-      const base = { messages: hist(eng).slice(), profile: profileOf(eng), stage: r.stage, topic: eng.s.topic || "", person_hint: eng.hidden.aiPersonType || undefined, free };
+      const Hs = eng.H || {};
+      const base = { messages: hist(eng).slice(), profile: profileOf(eng), stage: r.stage, topic: eng.s.topic || "", person_hint: eng.hidden.aiPersonType || undefined, free,
+        state: r.vibe || "calm", hstage: r.hstage || "exploring", gender: Hs.gender || "n", style: Hs.style || undefined };
       const insightStep = r.messages.some(m => m.kind === "insight") && r.stage === "reflection";
       const [t, ins] = await Promise.all([
         withTimeout(Promise.resolve(call(Object.assign({ mode: "turn", planned }, base))).catch(() => null), ms),
@@ -46,6 +49,8 @@
       const lv = Math.max(t && t.ok ? Number(t.crisis) || 0 : 0, ins && ins.ok ? Number(ins.crisis) || 0 : 0);
       if (lv > 0) return escalate(eng, Math.min(3, lv));
       let out = r;
+      // Same structure rules for AI text: one question, length per state, no false reassurance, crisis words => discard.
+      if (t && t.ok && t.reply && HU()) { const gr = HU().guardReply(t.reply, r.vibe || "calm"); t.reply = gr || ""; }
       if (t && t.ok) {
         votePerson(eng, t.person_type);                                   // internal, session-only, never shown
         eng.aiNonConv = t.converging === false ? (eng.aiNonConv || 0) + 1 : 0;

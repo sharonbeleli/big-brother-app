@@ -6,7 +6,7 @@ nav[hidden],#msg[hidden]{display:none}main{padding:12px;max-width:900px;margin:a
 input,select,textarea{padding:8px;border:1px solid #e5e7eb;border-radius:8px;font-size:15px;margin:3px 0}button.a{border:0;background:#4f46e5;color:#fff;border-radius:8px;padding:8px 12px;margin:3px}
 .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}#msg{padding:20px;text-align:center}</style></head><body>
 <header><b>🛠️ ביג ברדר · ניהול</b><a href="/" style="color:#fff">לאפליקציה</a></header>
-<div id="msg">טוען...</div><nav id="nav" hidden><button data-t="users" class="on">משתמשים</button><button data-t="handoffs">תור העברות</button><button data-t="slots">לו״ז שיחות</button><button data-t="couns">יועצים</button><button data-t="pay">מנויים וקרדיטים</button></nav><main id="m"></main>
+<div id="msg">טוען...</div><nav id="nav" hidden><button data-t="users" class="on">משתמשים</button><button data-t="handoffs">תור העברות</button><button data-t="slots">לו״ז שיחות</button><button data-t="couns">יועצים</button><button data-t="pay">מנויים וקרדיטים</button><button data-t="kb">שיפור המאגר</button></nav><main id="m"></main>
 <script src="/supabase.js"></script>
 <script>
 (async function(){const $=id=>document.getElementById(id),M=$('m');const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
@@ -52,6 +52,13 @@ const T={
   M.querySelectorAll('[data-gs]').forEach(b=>b.onclick=()=>run('admin_grant_subscription',{target:b.dataset.gs,days:parseInt($('sd'+b.dataset.gs).value,10)}));
   M.querySelectorAll('[data-rs]').forEach(b=>b.onclick=()=>confirm('לבטל את המנוי?')&&run('admin_revoke_subscription',{target:b.dataset.rs}));
   M.querySelectorAll('[data-cr]').forEach(b=>b.onclick=()=>run('admin_adjust_credits',{target:b.dataset.cr,delta:parseInt($('cd'+b.dataset.cr).value,10)}));},
+ // KB improvement: anonymous miss counts + opt-in sanitized samples (no user ids shown). Use them to write new KB intents.
+ async kb(){const c=(await sb.from('kb_miss_counts').select('*').order('day',{ascending:false}).limit(200));const sm=(await sb.from('kb_samples').select('id,created_at,text,topic,state,hstage,reason').order('created_at',{ascending:false}).limit(200));
+  if(c.error||sm.error){M.innerHTML='<div class="c">הטבלאות עוד לא קיימות (צריך להריץ את מיגרציה 20261203000005) או שאין הרשאה.</div>';return;}
+  const agg={};(c.data||[]).forEach(r=>{const k=(r.topic||'—')+' · '+r.state+' · '+r.reason;agg[k]=(agg[k]||0)+r.n;});
+  M.innerHTML='<div class="c"><b>פספוסים (ספירה בלבד, 200 שורות אחרונות)</b>'+(Object.keys(agg).length?Object.entries(agg).sort((a,b)=>b[1]-a[1]).map(([k,n])=>`<div>${esc(k)}: <b>${n}</b></div>`).join(''):'<div><small>אין עדיין</small></div>')+'</div>'+
+   '<div class="c"><b>דוגמאות טקסט מנוקה (רק משתמשים שהסכימו)</b><small> · מחיקה אחרי שכתבת מהן תשובה</small></div>'+((sm.data||[]).map(r=>`<div class="c"><div>${esc(r.text)}</div><small>${new Date(r.created_at).toLocaleString('he-IL')} · ${esc(r.topic||'—')} · ${esc(r.state||'')} · ${esc(r.hstage||'')} · ${esc(r.reason||'')}</small> <button data-kd="${r.id}">מחיקה</button></div>`).join('')||'<div class="c"><small>אין דוגמאות</small></div>');
+  M.querySelectorAll('[data-kd]').forEach(b=>b.onclick=async()=>{await sb.from('kb_samples').delete().eq('id',b.dataset.kd);T.kb();});},
  async couns(){const {data}=await sb.from('counsellors').select('*').order('name');
   M.innerHTML=`<div class="c"><b>יועץ חדש</b><div class="row"><input id="cn" placeholder="שם"><input id="cp" placeholder="טלפון" dir="ltr"><input id="ce" placeholder="אימייל" dir="ltr"><button class="a" id="cadd">הוסף</button></div></div>`+
   (data||[]).map(x=>`<div class="c"><b>${esc(x.name)}</b> <small dir="ltr">${esc(x.phone)} ${esc(x.email)}</small> ${x.active?'':'(לא פעיל)'} <button class="a" data-tg="${x.id}" data-a="${x.active}">${x.active?'השבת':'הפעל'}</button></div>`).join('');

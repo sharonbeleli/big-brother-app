@@ -4,7 +4,9 @@ const PROMPTS = require('./_prompts.js');
 const CFG = {
   small: () => process.env.AI_MODEL_SMALL || 'gpt-6-luna',
   strong: () => process.env.AI_MODEL_STRONG || 'gpt-6.1-terra',
-  maxOut: { turn: 300, insight: 500 },     // hard cap on output tokens per call
+  // turn: 450 (was 300). The small model spends part of max_output_tokens on (low-effort) reasoning before the JSON;
+  // 300 risked truncated JSON. Visible reply length is still bounded by the prompt, by str(reply, 500) and by the client guard.
+  maxOut: { turn: 450, insight: 500 },     // hard cap on output tokens per call
   maxMsgChars: 600, maxMsgs: 12, timeoutMs: 12000,
   rate: { perMin: 8, perDay: 120, insightPerDay: 10 }
 };
@@ -12,6 +14,8 @@ const PROFILE_KEYS = ['name', 'ageRange', 'occupation', 'tone', 'length']; // ge
 const STAGES = ['topic', 'qa', 'questions', 'reflection', 'luck', 'closing', 'done'];
 const UNDERSTAND = ['short', 'answer', 'off_topic', 'anger', 'dont_know', 'question_to_bot'];
 const PTYPES = ['ability+motivation', 'ability-only', 'motivation-only', 'unknown'];
+const VIBES = ['rushed', 'calm', 'shock'], HSTAGES = ['opening', 'exploring', 'reframing', 'choosing', 'closing'], GENDERS = ['m', 'f', 'n'], STYLES = ['direct', 'calm'];
+const pickEnum = (v, list, d) => (list.includes(v) ? v : d);
 
 // --- in-memory rate limiter (per warm serverless instance; best-effort) ---
 const buckets = new Map();
@@ -44,11 +48,15 @@ function sanitize(body) {
     .map(m => ({ role: m && m.role === 'bot' ? 'bot' : 'user', text: str(m && m.text, CFG.maxMsgChars) })).filter(m => m.text);
   const p = body.profile && typeof body.profile === 'object' ? body.profile : {}, profile = {};
   for (const k of PROFILE_KEYS) if (typeof p[k] === 'string' && p[k]) profile[k] = str(p[k], 30);
-  return { mode, msgs, profile, planned: str(body.planned, 400), stage: STAGES.includes(body.stage) ? body.stage : 'questions', topic: str(body.topic, 20).replace(/[^a-z_]/g, ''), free: body.free === true, personHint: PTYPES.includes(body.person_hint) && body.person_hint !== 'unknown' ? body.person_hint : null };
+  return { mode, msgs, profile, planned: str(body.planned, 400), stage: STAGES.includes(body.stage) ? body.stage : 'questions', topic: str(body.topic, 20).replace(/[^a-z_]/g, ''), free: body.free === true,
+    vibe: pickEnum(body.state, VIBES, 'calm'), hstage: pickEnum(body.hstage, HSTAGES, 'exploring'), gender: pickEnum(body.gender, GENDERS, 'n'), style: pickEnum(body.style, STYLES, null),
+    personHint: PTYPES.includes(body.person_hint) && body.person_hint !== 'unknown' ? body.person_hint : null };
 }
 function buildInput(s) {
   const conv = s.msgs.map(m => (m.role === 'bot' ? 'בוט: ' : 'משתמש: ') + m.text).join('\n');
-  return 'פרופיל כללי: ' + JSON.stringify(s.profile) + '\nנושא: ' + s.topic + '\nשלב: ' + s.stage + (s.personHint ? '\nסוג אדם (פנימי, מצטבר): ' + s.personHint : '') +
+  const GN = { m: 'זכר', f: 'נקבה', n: 'ניטרלי (צורות עם לוכסן, למשל את/ה, מרגיש/ה)' };
+  return 'פרופיל כללי: ' + JSON.stringify(s.profile) + '\nנושא: ' + s.topic + '\nשלב: ' + s.stage +
+    '\nמצב משתמש (state): ' + s.vibe + '\nשלב שיחה (hstage): ' + s.hstage + '\nפנייה (gender): ' + GN[s.gender] + (s.style ? '\nסגנון מועדף: ' + s.style : '') + (s.personHint ? '\nסוג אדם (פנימי, מצטבר): ' + s.personHint : '') +
     (s.mode === 'turn' ? (s.free ? '\nמצב: free (אין התאמה במאגר שאלות-תשובות – נתח את ההודעה האחרונה בהקשר השיחה וענה עליה ישירות; planned הוא רק רמז)' : '') + '\nplanned: ' + s.planned : '') + '\n--- שיחה ---\n' + conv + '\n--- החזר JSON בלבד ---';
 }
 function outText(j) {
@@ -76,7 +84,7 @@ function shapeTurn(d) {
   return { crisis, understanding: UNDERSTAND.includes(d.understanding) ? d.understanding : null,
     converging: typeof d.converging === 'boolean' ? d.converging : null,
     person_type: PTYPES.includes(d.person_type) ? d.person_type : null,
-    reply: crisis ? '' : str(d.reply, 400).trim() };
+    reply: crisis ? '' : str(d.reply, 500).trim() };
 }
 function shapeInsight(d) { const crisis = lvl(d.crisis); return { crisis, insight: crisis ? '' : str(d.insight, 700).trim() }; }
 
